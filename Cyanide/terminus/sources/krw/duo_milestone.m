@@ -147,6 +147,7 @@ static BOOL RCIsOldKernelVALayout(void) {
         target == KRWDuoRemoteCallTarget24A446H13Phone13_3 ||
         target == KRWDuoRemoteCallTarget24A446Phone15 ||
         target == KRWDuoRemoteCallTarget24A446Phone14Pro ||
+        target == KRWDuoRemoteCallTarget24B156H17Phone17_3 ||
         target == KRWDuoRemoteCallTarget24B156A13;
 }
 // Upstream derives the VA width from the live kernel base. Prefer that

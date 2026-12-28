@@ -404,6 +404,7 @@ typedef enum {
     KRWDuoRemoteCallTarget24A446H18Air,
     KRWDuoRemoteCallTarget24A446Phone15,
     KRWDuoRemoteCallTarget24A446Phone14Pro,
+    KRWDuoRemoteCallTarget24B156H17Phone17_3,
 } KRWDuoRemoteCallTarget;
 
 static inline int KRWDuoSystemValueEquals(const char *name,
@@ -650,7 +651,7 @@ static inline KRWDuoRemoteCallTarget KRWDuoRemoteCallCurrentTarget(void)
             target = KRWDuoRemoteCallTarget24B156A18Pro;
         } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone17,3") &&
                    KRWDuoSystemValueEquals("kern.osversion", "24B156")) {
-            target = KRWDuoRemoteCallTarget24B156A18;
+            target = KRWDuoRemoteCallTarget24B156H17Phone17_3;
         } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone17,5") &&
                    KRWDuoSystemValueEquals("kern.osversion", "24B156")) {
             target = KRWDuoRemoteCallTarget24B156A18_5;
@@ -2510,8 +2511,10 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
         if (TerminusResolvedThreadROTaskOffset) offsets.thread_ro_task = TerminusResolvedThreadROTaskOffset;
         return &offsets;
     }
-    /* KRWDuoRemoteCallTarget24B156A18 — exact 24B156 globals; layout reference 24A446H17Phone17_1; unverified. */
-    if (target == KRWDuoRemoteCallTarget24B156A18) {
+    /* Exact iPhone17,3 / 24B156 H17 profile, matching the validated Demo/KRW
+     * implementation. Keep this separate from the A18 rows: this kernel uses
+     * the older 39-bit VA layout and task slide at 0x640. */
+    if (target == KRWDuoRemoteCallTarget24B156H17Phone17_3) {
         static dispatch_once_t once;
         static KRWDuoRemoteCallOffsets offsets;
         dispatch_once(&once, ^{
@@ -2540,7 +2543,7 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
             offsets.thread_mach_exc_type = 0x3bc;
             offsets.thread_mach_exc_code = 0x3c0;
             offsets.thread_mach_exc_subcode = 0x3c8;
-            offsets.task_shared_region_slide = 0x644;
+            offsets.task_shared_region_slide = 0x640;
         });
         if (TerminusResolvedProcTaskOffset) offsets.proc_task = TerminusResolvedProcTaskOffset;
         if (TerminusResolvedThreadTROOffset) offsets.thread_t_tro = TerminusResolvedThreadTROOffset;
