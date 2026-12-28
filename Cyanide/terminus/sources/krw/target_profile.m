@@ -6533,17 +6533,18 @@ static const KRWTargetProfile kProfiles[] = {
         .zeroMapCount = 1,
     },
     {
-        // iPhone 16 (iphone17,3) / 24B156 — exact kernelcache e5aa9875...; target profile addresses from
-        // target_profile.py on that kernel. Carrier/template geometry follows iphone17,2-24B156.
-        // Not run on hardware.
+        // iPhone 16 (iphone17,3) / 24B156 — exact kernelcache e5aa9875...;
+        // profile geometry imported from the stable Demo/KRW profile.
+        // Cyanide integration is not validated on hardware yet.
         .identifier = "iphone17,3-24B156",
         .machine = "iPhone17,3",
         .build = "24B156",
         .capabilities = KRWCapabilityBootKCRead | KRWCapabilityBootKCWrite |
             KRWCapabilityUnalignedBufferIO | KRWCapabilityExactRelayRestore |
             KRWCapabilityArbitraryMappedRead | KRWCapabilityArbitraryMappedWrite |
+            KRWCapabilityTransientZeroWrite |
             KRWCapabilityCrossQwordIO | KRWCapabilityCrossPageIO |
-            KRWCapabilityNeighborPreserving | KRWCapabilityNoTargetZero |
+            KRWCapabilityNeighborPreserving |
             KRWCapabilityPersistentLifecycle,
         .staticKernelBase = 0xfffffff00700c000ULL,
         .imageSize = 0x4a60000ULL,
@@ -6583,11 +6584,11 @@ static const KRWTargetProfile kProfiles[] = {
         .exactWriteTemplateSize = 81920,
         .exactWriteTemplateSHA256 =
             "8c176a4379c7c7ad30558ba5452c3f1f573f7b3bb430ddff48ae14a08cc8b636",
-        .zeroTemplate = "zero_s9_template",
-        .zeroTemplateSize = 65536,
+        .zeroTemplate = "zero_s9_h18",
+        .zeroTemplateSize = 81920,
         .zeroTemplateSHA256 =
-            "9c04e4cff00cd8635cbf1cb25544193eb613a52d53461d7d3206fe166ff65cfe",
-        .zeroMapCount = 1,
+            "f47201b1cd41ebaa054c83a67688a7b49670194b7fd34c2721673653a415dd6f",
+        .zeroMapCount = 2,
     },
     {
         // iPhone 16e (iphone17,5) / 24B156 — exact kernelcache de8b6ffd...; target profile addresses from

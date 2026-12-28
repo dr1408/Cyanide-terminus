@@ -2380,14 +2380,16 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
         if (TerminusResolvedThreadROTaskOffset) offsets.thread_ro_task = TerminusResolvedThreadROTaskOffset;
         return &offsets;
     }
-    /* KRWDuoRemoteCallTarget24B156A18 — exact 24B156 globals; layout reference 24A446H17Phone17_1; unverified. */
+    /* KRWDuoRemoteCallTarget24B156A18 — iPhone17,3 / 24B156 profile imported
+     * from the stable Demo/KRW implementation. The Cyanide integration is not
+     * validated on hardware yet. */
     if (target == KRWDuoRemoteCallTarget24B156A18) {
         static dispatch_once_t once;
         static KRWDuoRemoteCallOffsets offsets;
         dispatch_once(&once, ^{
             offsets = kKRWDuoRemoteCallOffsets24A94425;
             offsets.allproc = UINT64_C(0xfffffff00b858380);
-            offsets.pid_hash_descriptor = 0;
+            offsets.pid_hash_descriptor = UINT64_C(0xfffffff00b8fc4e8);
             offsets.platform_task_policy = 0;
             offsets.proc_ro = 0x18;
             offsets.proc_pid = 0x60;

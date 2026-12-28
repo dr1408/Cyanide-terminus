@@ -8,6 +8,7 @@
 # Override defaults with env vars:
 #   SCHEME, CONFIG (Debug|Release|VPhone Debug), SDK (iphoneos|iphonesimulator),
 #   ARCHS, IPHONEOS_DEPLOYMENT_TARGET
+#   CYANIDE_NO_DESTINATION=1 (build directly against the selected device SDK)
 #
 # The version comes from CFBundleShortVersionString in the built Info.plist
 # (= the MARKETING_VERSION build setting in the xcodeproj). Bump
@@ -90,7 +91,11 @@ else
 fi
 IPA_LATEST="$PWD/build/${IPA_PREFIX}.ipa"
 XCODEBUILD_EXTRA=()
-DESTINATION=( -destination "generic/platform=iOS" )
+DESTINATION=()
+
+if [ "${CYANIDE_NO_DESTINATION:-0}" != "1" ]; then
+    DESTINATION=( -destination "generic/platform=iOS" )
+fi
 
 if [ "$SDK_PLATFORM" = "iphonesimulator" ]; then
     DESTINATION=( -destination "generic/platform=iOS Simulator" )
@@ -115,17 +120,33 @@ fi
 mkdir -p build
 
 echo "==> xcodebuild ($SCHEME / $CONFIG / $SDK)"
-XCODEBUILD_ARGS=(
-    -project "$PROJECT"
-    -scheme "$SCHEME"
-    -sdk "$SDK"
-    -configuration "$CONFIG"
-    "${DESTINATION[@]}"
-    -derivedDataPath "$DERIVED"
+if [ "${CYANIDE_USE_TARGET:-0}" = "1" ]; then
+    XCODEBUILD_ARGS=(
+        -project "$PROJECT"
+        -target "$SCHEME"
+        -sdk "$SDK"
+        -configuration "$CONFIG"
+        "CONFIGURATION_BUILD_DIR=$PRODUCT_DIR"
+    )
+else
+    XCODEBUILD_ARGS=(
+        -project "$PROJECT"
+        -scheme "$SCHEME"
+        -sdk "$SDK"
+        -configuration "$CONFIG"
+        -derivedDataPath "$DERIVED"
+    )
+fi
+if [ "${#DESTINATION[@]}" -gt 0 ]; then
+    XCODEBUILD_ARGS+=("${DESTINATION[@]}")
+fi
+XCODEBUILD_ARGS+=(
     CODE_SIGNING_ALLOWED=NO
-    ${XCODEBUILD_EXTRA[@]+"${XCODEBUILD_EXTRA[@]}"}
-    build
 )
+if [ "${#XCODEBUILD_EXTRA[@]}" -gt 0 ]; then
+    XCODEBUILD_ARGS+=("${XCODEBUILD_EXTRA[@]}")
+fi
+XCODEBUILD_ARGS+=(build)
 # One build, piped through xcbeautify when it is installed. The earlier
 # "pretty build || plain build" form also ran the whole build a second time
 # whenever the first one failed for a real reason (a compile error), doubling
