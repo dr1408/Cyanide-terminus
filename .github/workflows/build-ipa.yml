@@ -62,7 +62,7 @@ jobs:
           CONFIG: Release
           SDK: iphoneos
           ARCHS: arm64e
-          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
           CYANIDE_KEEP_CHANGELOG: "1"
           CYANIDE_NO_DESTINATION: "1"
           CYANIDE_USE_TARGET: "1"
