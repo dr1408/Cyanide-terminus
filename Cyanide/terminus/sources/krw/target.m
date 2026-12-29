@@ -2,6 +2,7 @@
 
 #import <dlfcn.h>
 #import <objc/message.h>
+#import <sys/sysctl.h>
 
 typedef struct {
     const char *name;
@@ -62,6 +63,19 @@ static BOOL KRWTargetFail(NSString * _Nullable * _Nullable errorMessage,
                           NSString *message) {
     if (errorMessage) *errorMessage = message;
     return NO;
+}
+
+static BOOL KRWTargetIsIPhone16B156(void) {
+    char machine[64] = {0};
+    char build[64] = {0};
+    size_t machineSize = sizeof(machine);
+    size_t buildSize = sizeof(build);
+    if (sysctlbyname("hw.machine", machine, &machineSize, NULL, 0) != 0 ||
+        sysctlbyname("kern.osversion", build, &buildSize, NULL, 0) != 0) {
+        return NO;
+    }
+    return strcmp(machine, "iPhone17,3") == 0 &&
+           strcmp(build, "24B156") == 0;
 }
 
 static void KRWUseTemplates(KRWTarget *target,
@@ -235,10 +249,18 @@ BOOL KRWTargetConfigure(const KRWKernelLayout *layout,
         case 9:
             // S9 has native one-map and two-map model sets. Geometry chooses
             // the zero graph, while both read graphs use the same S9 model.
-            configured.transientZeroWrite = redirectGeometry;
-            configured.zeroMapCount = redirectGeometry ? 2 : 1;
+            // iPhone17,3/24B156 is a mixed layout: its read/write planes
+            // identify as legacy, but its validated zero carrier is the H18
+            // two-map graph. Keep this exception narrow until another device
+            // has independent validation for the same geometry.
+            const BOOL mixedS9H18Geometry =
+                legacyGeometry && KRWTargetIsIPhone16B156();
+            const BOOL useS9TwoMapZero = redirectGeometry ||
+                                         mixedS9H18Geometry;
+            configured.transientZeroWrite = useS9TwoMapZero;
+            configured.zeroMapCount = useS9TwoMapZero ? 2 : 1;
             read = &kReadS9;
-            zero = redirectGeometry ? &kZeroRedirect : &kZeroS9;
+            zero = useS9TwoMapZero ? &kZeroRedirect : &kZeroS9;
             break;
         case 10:
         case 11:
