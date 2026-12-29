@@ -1,0 +1,90 @@
+name: Build Cyanide IPA
+
+# Manual only: Actions -> Build Cyanide IPA -> Run workflow
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or tag to build"
+        required: true
+        default: "beta5"
+        type: string
+      xcode:
+        description: "Xcode Developer directory"
+        required: false
+        default: "/Applications/Xcode.app/Contents/Developer"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cyanide-build-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          REQUESTED='${{ inputs.xcode }}'
+          if [ -z "$REQUESTED" ]; then
+            REQUESTED=/Applications/Xcode.app/Contents/Developer
+          fi
+          if [ ! -d "$REQUESTED" ]; then
+            echo "::warning::Requested Xcode not found: $REQUESTED"
+            ls -d /Applications/Xcode*.app || true
+            REQUESTED=/Applications/Xcode.app/Contents/Developer
+          fi
+          sudo xcode-select -s "$REQUESTED"
+          xcodebuild -version
+
+      - name: Run source checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tests/terminus-profiles/test_profiles.py
+          python3 tests/duo-dummy-guard/test_dummy_guard.py
+
+      - name: Build and package unsigned IPA
+        shell: bash
+        env:
+          CONFIG: Release
+          SDK: iphoneos
+          ARCHS: arm64e
+          IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+          CYANIDE_KEEP_CHANGELOG: "1"
+          CYANIDE_NO_DESTINATION: "1"
+          CYANIDE_USE_TARGET: "1"
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh 2>&1 | tee cyanide-xcodebuild.log
+          test -f build/Cyanide.ipa
+          ls -lh build/Cyanide*.ipa
+
+      - name: Upload Cyanide IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-unsigned-ipa
+          path: build/Cyanide*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-build-log
+          path: cyanide-xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 14
