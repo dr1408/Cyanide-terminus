@@ -31,7 +31,7 @@ assert screen.index("terminus_backend_needs_reopen()") < screen.index("settings_
 # One left in the queue by an older version is taken out at launch.
 assert "[defaults setBool:NO forKey:kSettingsPowercuffEnabled];" in SRC
 
-keys = sorted(set(re.findall(r"\bk(?:Settings|SBMat)\w+", markers + status + clear)))
+keys = sorted(set(re.findall(r"\bk(?:Settings|SBMat)\w+", markers + status + clear)) - {"kSettingsTweakedSpringBoard"})      # has its own value there
 consts = "\n".join(f'static NSString *const {k} = @"{k}";' for k in keys)
 HARNESS = r'''
 #import <Foundation/Foundation.h>
@@ -78,6 +78,10 @@ int main(void) { @autoreleasepool {
     k = kSettingsSnowBoardLiteEnabled; gRC = gAlive = 50; settings_mark_tweak_applied(k, YES);
     settings_clear_all_applied_locked(); g_springboard_rc_ready = NO; assert(!settings_tweak_needs_apply(k));
     gAlive = 51; assert(settings_tweak_needs_apply(k));      // respring
+    // So do scripts from sources, also without a session to ask.
+    g_springboard_rc_ready = YES; k = kSettingsRepoTweaksEnabled; gRC = gAlive = 60; settings_mark_tweak_applied(k, YES);
+    settings_clear_all_applied_locked(); g_springboard_rc_ready = NO; assert(!settings_tweak_needs_apply(k) && !settings_springboard_lost_tweaks());
+    gAlive = 61; assert(settings_tweak_needs_apply(k) && settings_springboard_lost_tweaks());
     [d removePersistentDomainForName:NSProcessInfo.processInfo.processName];
 } return 0; }
 '''
