@@ -28,6 +28,7 @@
 //
 
 #import "jinsb.h"
+#import "JinSBAppBackend.h"
 #import "remote_objc.h"
 #import "../LogTextView.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -36,6 +37,12 @@
 #import <sys/mman.h>
 #import <sys/utsname.h>
 #import <unistd.h>
+
+BOOL jinsb_app_engine_layout_ready(NSString **error)
+{
+    JinSBAppInjectionLayout layout = {0};
+    return JinSBAppResolveInjectionLayout(&layout, error);
+}
 
 static NSString * const kMarker = @"// @jinsb";
 static NSString * const kRunningKey = @"JinsbScriptsRunning", * const kOldRunningKey = @"JinsbScriptRunning";

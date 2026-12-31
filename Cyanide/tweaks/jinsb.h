@@ -9,6 +9,14 @@
 
 #import <Foundation/Foundation.h>
 #import <stdbool.h>
+#import "JinSBAppTargets.h"
+#import "JinSBAppLifecycle.h"
+#import "JinSBAppEngine/JinSBAppEngineManager.h"
+
+// Proves that Cyanide's current KRW/RemoteCall layout can be translated to
+// the fields required by JInSB's ordinary-app injector. This is a readiness
+// check only; it never starts an app or changes kernel memory.
+BOOL jinsb_app_engine_layout_ready(NSString **error);
 
 // A stored script for this runtime starts with "// @jinsb" and its package's
 // details as JSON. One written by hand needs only the first word.

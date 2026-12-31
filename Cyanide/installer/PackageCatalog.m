@@ -12,6 +12,7 @@
 @interface Package ()
 @property (nonatomic, readwrite, copy) NSString *symbolName;
 @property (nonatomic, readwrite, copy) NSString *author;
+@property (nonatomic, readwrite, copy, nullable) NSString *appBundleIdentifier;
 @end
 
 @implementation PackageCatalog
@@ -91,7 +92,9 @@ static NSString *catalog_ios27_reason(Package *pkg)
             NSString *symbol = catalog_string_or_empty(tweak[@"symbol"]);
             if (symbol.length > 0) pkg.symbolName = symbol;
             pkg.repoIconPath = repotweaks_icon_path(tweak);
-            pkg.isAppTweak = catalog_string_or_empty(tweak[@"app"]).length > 0;
+            NSString *appBundle = catalog_string_or_empty(tweak[@"app"]);
+            pkg.appBundleIdentifier = appBundle.length > 0 ? appBundle : nil;
+            pkg.isAppTweak = appBundle.length > 0;
             NSString *tweakAuthor = catalog_string_or_empty(tweak[@"author"]);
             if (tweakAuthor.length > 0) pkg.author = tweakAuthor;
             NSString *rawScript = [d stringForKey:repotweaks_script_defaults_key(url, tweakID)];
@@ -104,6 +107,8 @@ static NSString *catalog_ios27_reason(Package *pkg)
                 pkg.unstableWarning = unsupportedReason;
             } else if (rawScript.length == 0) {
                 pkg.installDisabledReason = @"Refresh this source from the Sources tab before installing.";
+            } else if (pkg.isAppTweak) {
+                pkg.unstableWarning = @"This package targets an ordinary app and uses the JInSB app engine.";
             } else if (pkg.repoTweakIsScript && catalog_repo_script_requires_native_bridge(rawScript)) {
                 pkg.installDisabledReason = @"This repo tweak needs a dedicated Cyanide native backend before it can install.";
             }

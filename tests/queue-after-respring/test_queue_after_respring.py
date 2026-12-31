@@ -11,6 +11,9 @@ restart = method(V, "static void settings_handle_springboard_restart(void)")
 assert restart.index("settings_note_tweaked_springboard(-1)") < restart.index("dispatch_async")
 # QuickLoader's and the sources' scripts are gone with their SpringBoard, too.
 assert "settings_key_is_springboard_oneshot(key) || [key isEqualToString:kSettingsQuickLoaderEnabled]" in method(V, "static BOOL settings_persisted_applied(NSString *key)")
+oneshot = V[V.index("static NSSet<NSString *> *settings_springboard_oneshot_keys(void)"):]
+oneshot = oneshot[:oneshot.index("return keys;")]
+assert "kSettingsAppSwitcherGridEnabled" in oneshot
 done = method(P, "- (void)didTapDone"); assert done.index("settings_springboard_lost_tweaks()) self.keepsQueueOpen = YES") < done.index("popViewControllerAnimated")
 STUB = r'''
 #import <Foundation/Foundation.h>

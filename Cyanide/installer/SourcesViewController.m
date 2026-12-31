@@ -21,6 +21,7 @@
 @interface Package ()
 @property (nonatomic, readwrite, copy) NSString *symbolName;
 @property (nonatomic, readwrite, copy) NSString *author;
+@property (nonatomic, readwrite, copy, nullable) NSString *appBundleIdentifier;
 @end
 
 static NSString * const kSourceCellID      = @"SourceCell";
@@ -99,6 +100,9 @@ static Package *sources_package_for_tweak(NSString *url, NSDictionary *tweak)
     if (tweakAuthor.length > 0) pkg.author = tweakAuthor;
     NSString *symbol = sources_string_or_empty(tweak[@"symbol"]);
     if (symbol.length > 0) pkg.symbolName = symbol;
+    NSString *appBundle = sources_string_or_empty(tweak[@"app"]);
+    pkg.appBundleIdentifier = appBundle.length > 0 ? appBundle : nil;
+    pkg.isAppTweak = appBundle.length > 0;
     pkg.repoIconPath = repotweaks_icon_path(tweak);
     NSString *unsupportedReason = sources_unsupported_reason(url, tweak);
     if (unsupportedReason.length > 0) {

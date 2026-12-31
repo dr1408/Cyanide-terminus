@@ -5,6 +5,7 @@
 #import <JavaScriptCore/JavaScriptCore.h>
 #import "RepoTweaks.h"
 #import "jinsb.h"
+#import "JinSBAppEngine/JinSBAppEngineManager.h"
 #import "remote_objc.h"
 #import "../TaskRop/RemoteCall.h"
 #import "../LogTextView.h"
@@ -27,6 +28,10 @@ static const NSTimeInterval kRepoTweaksDefaultRefreshRetryInterval = 10 * 60;
 static NSString * const kRepoTweaksDefaultRepoURL = @"https://raw.githubusercontent.com/MinePlayer16/MinePlayer16.github.io/refs/heads/main/repotweaks.json";
 static NSString * const kRepoTweaksDefaultReposSeedVersionKey = @"RepoTweaksDefaultReposSeedVersion";
 static NSString * const kRepoTweaksDefaultReposSeedVersion = @"6";
+static NSString * const kRepoTweaksJinSBDefaultURL = @"https://raw.githubusercontent.com/34306/jinsb/main/jinsb/default_source.json";
+static NSString * const kRepoTweaksJinSBSeedVersionKey = @"RepoTweaksJinSBSeedVersion";
+static NSString * const kRepoTweaksJinSBSeedVersion = @"1";
+static NSString * const kRepoTweaksJinSBRemovedURLKey = @"RepoTweaksJinSBRemovedURL";
 // What a source refresh reports when a newer refresh of the same source took
 // over. Not a failure of the source: the newer refresh reports the real result.
 static NSString * const kRepoTweaksSupersededMessage = @"A newer refresh of this source replaced this one.";
@@ -34,8 +39,12 @@ static NSString * const kRepoTweaksSupersededMessage = @"A newer refresh of this
 static NSString * const kRepoTweaksDefaultRepoRemovedURLKey = @"RepoTweaksDefaultRepoRemovedURL";
 
 void repotweaks_note_source_removed_by_user(NSString *repoURL) {
-    if (![repoURL isEqualToString:kRepoTweaksDefaultRepoURL]) return;
-    [[NSUserDefaults standardUserDefaults] setObject:repoURL forKey:kRepoTweaksDefaultRepoRemovedURLKey];
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([repoURL isEqualToString:kRepoTweaksDefaultRepoURL]) {
+        [d setObject:repoURL forKey:kRepoTweaksDefaultRepoRemovedURLKey];
+    } else if ([repoURL isEqualToString:kRepoTweaksJinSBDefaultURL]) {
+        [d setObject:repoURL forKey:kRepoTweaksJinSBRemovedURLKey];
+    }
 }
 
 static NSMutableDictionary<NSString *, JSContext *> *g_repo_contexts = nil;
@@ -689,6 +698,105 @@ static NSDictionary *repotweaks_saved_caches(NSUserDefaults *d) {
     return [raw isKindOfClass:NSDictionary.class] ? raw : @{};
 }
 
+static NSString * const kRepoTweaksPendingApplyKey = @"RepoTweaksPendingApply";
+static NSString * const kRepoTweaksPendingApplyScopedKey = @"RepoTweaksPendingApplyScoped";
+
+static NSMutableSet<NSString *> *repotweaks_pending_tweak_set(NSUserDefaults *d)
+{
+    NSMutableSet<NSString *> *set = [NSMutableSet set];
+    id raw = [d objectForKey:kRepoTweaksPendingApplyKey];
+    if ([raw isKindOfClass:NSArray.class]) {
+        for (id value in (NSArray *)raw) if ([value isKindOfClass:NSString.class]) [set addObject:value];
+    }
+    return set;
+}
+
+static void repotweaks_save_pending_tweak_set(NSUserDefaults *d, NSSet<NSString *> *set)
+{
+    [d setObject:set.allObjects ?: @[] forKey:kRepoTweaksPendingApplyKey];
+}
+
+static void repotweaks_mark_all_enabled_pending(void)
+{
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSMutableSet<NSString *> *pending = repotweaks_pending_tweak_set(d);
+    NSMutableSet<NSString *> *appPending = [NSMutableSet set];
+    NSDictionary *allRepos = repotweaks_saved_caches(d);
+    for (NSString *url in allRepos) {
+        NSDictionary *repo = [allRepos[url] isKindOfClass:NSDictionary.class] ? allRepos[url] : nil;
+        NSArray *tweaks = [repo[@"tweaks"] isKindOfClass:NSArray.class] ? repo[@"tweaks"] : @[];
+        for (NSDictionary *tweak in tweaks) {
+            if (![tweak isKindOfClass:NSDictionary.class]) continue;
+            NSString *tweakID = repotweaks_string_or_empty(tweak[@"id"]);
+            // Ordinary-app packages are dormant registrations.  They must
+            // never be turned into an automatic injection request merely
+            // because Cyanide was relaunched or SpringBoard rebooted.
+            BOOL appTweak = repotweaks_string_or_empty(tweak[@"app"]).length > 0;
+            if (!tweakID.length) continue;
+            NSString *storageKey = repotweaks_storage_key(url, tweakID);
+            if (appTweak) {
+                // Remove stale markers created by the old Inject-through-
+                // RepoTweaks path. App tweaks must remain explicit actions.
+                [appPending addObject:storageKey];
+            } else if ([d boolForKey:repotweaks_enabled_defaults_key(url, tweakID)]) {
+                [pending addObject:storageKey];
+            }
+        }
+    }
+    [pending minusSet:appPending];
+    [d setBool:YES forKey:kRepoTweaksPendingApplyScopedKey];
+    repotweaks_save_pending_tweak_set(d, pending);
+}
+
+void repotweaks_mark_all_tweaks_needs_apply(void)
+{
+    repotweaks_mark_all_enabled_pending();
+    if ([NSUserDefaults.standardUserDefaults boolForKey:kSettingsRepoTweaksEnabled])
+        settings_mark_tweak_needs_apply(kSettingsRepoTweaksEnabled);
+}
+
+static void repotweaks_migrate_legacy_group_pending(void)
+{
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([d boolForKey:kRepoTweaksPendingApplyScopedKey]) return;
+    if (![d boolForKey:kSettingsRepoTweaksEnabled] ||
+        !settings_tweak_needs_apply(kSettingsRepoTweaksEnabled)) return;
+    // Before JInSB, one group marker represented the only repo tweak. Seed
+    // that old state into per-tweak markers once.
+    repotweaks_mark_all_enabled_pending();
+}
+
+void repotweaks_mark_tweak_needs_apply(NSString *repoURL, NSString *tweakID)
+{
+    if (!repoURL.length || !tweakID.length) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSMutableSet<NSString *> *pending = repotweaks_pending_tweak_set(d);
+    [pending addObject:repotweaks_storage_key(repoURL, tweakID)];
+    [d setBool:YES forKey:kRepoTweaksPendingApplyScopedKey];
+    repotweaks_save_pending_tweak_set(d, pending);
+    [d setBool:YES forKey:kSettingsRepoTweaksEnabled];
+    settings_mark_tweak_needs_apply(kSettingsRepoTweaksEnabled);
+}
+
+void repotweaks_clear_tweak_needs_apply(NSString *repoURL, NSString *tweakID)
+{
+    if (!repoURL.length || !tweakID.length) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSMutableSet<NSString *> *pending = repotweaks_pending_tweak_set(d);
+    [pending removeObject:repotweaks_storage_key(repoURL, tweakID)];
+    [d setBool:YES forKey:kRepoTweaksPendingApplyScopedKey];
+    repotweaks_save_pending_tweak_set(d, pending);
+}
+
+BOOL repotweaks_tweak_needs_apply(NSString *repoURL, NSString *tweakID)
+{
+    if (!repoURL.length || !tweakID.length) return NO;
+    repotweaks_migrate_legacy_group_pending();
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if (![d boolForKey:kRepoTweaksPendingApplyScopedKey]) return NO;
+    return [repotweaks_pending_tweak_set(d) containsObject:repotweaks_storage_key(repoURL, tweakID)];
+}
+
 // Move a dead source's per-tweak state (enabled, cached script, values,
 // installed version, seen) to its replacement, for every tweak id the dead
 // source had cached. Those keys hash the source URL, so without this an
@@ -704,6 +812,7 @@ static void repotweaks_migrate_source(NSUserDefaults *d, NSMutableArray *urls,
     NSArray *tweaks = [old[@"tweaks"] isKindOfClass:NSArray.class] ? old[@"tweaks"] : @[];
     NSArray<NSString *> *prefixes = @[ @"RepoTweakEnabled_", @"RepoTweakScript_", @"RepoTweakValues_",
                                        @"RepoTweakInstalledScript_", @"RepoTweakInstalledVersion_", @"RepoTweakSeen_" ];
+    NSMutableSet<NSString *> *pending = repotweaks_pending_tweak_set(d);
     NSUInteger moved = 0;
     for (NSDictionary *tweak in tweaks) {
         if (![tweak isKindOfClass:NSDictionary.class]) continue;
@@ -711,6 +820,10 @@ static void repotweaks_migrate_source(NSUserDefaults *d, NSMutableArray *urls,
         if (tweakID.length == 0) continue;
         NSString *fromKey = repotweaks_storage_key(fromURL, tweakID);
         NSString *toKey = repotweaks_storage_key(toURL, tweakID);
+        if ([pending containsObject:fromKey]) {
+            [pending removeObject:fromKey];
+            [pending addObject:toKey];
+        }
         for (NSString *prefix in prefixes) {
             NSString *oldKey = [prefix stringByAppendingString:fromKey];
             id value = [d objectForKey:oldKey];
@@ -723,15 +836,75 @@ static void repotweaks_migrate_source(NSUserDefaults *d, NSMutableArray *urls,
     }
     [urls removeObject:fromURL];
     [caches removeObjectForKey:fromURL];
+    repotweaks_save_pending_tweak_set(d, pending);
     if (![urls containsObject:toURL]) [urls addObject:toURL];
     log_user("[RepoTweaks] Moved source %s -> %s (%lu saved setting(s) carried over)\n",
              fromURL.UTF8String, toURL.UTF8String, (unsigned long)moved);
+}
+
+// JInSB ships seven trusted packages in its own embedded default source. Keep
+// that source local and ready on first launch, while using the same RepoTweaks
+// cache/install path as an ordinary JInSB source. The remote URL remains the
+// source identity so a later refresh can replace the bundled scripts safely.
+static void repotweaks_seed_jinsb_default_source(NSUserDefaults *d,
+                                                  NSMutableArray *urls,
+                                                  NSMutableDictionary *caches) {
+    if ([[d stringForKey:kRepoTweaksJinSBRemovedURLKey] isEqualToString:kRepoTweaksJinSBDefaultURL]) return;
+
+    BOOL needsSeed = ![[d stringForKey:kRepoTweaksJinSBSeedVersionKey]
+                       isEqualToString:kRepoTweaksJinSBSeedVersion];
+    if (!needsSeed && [urls containsObject:kRepoTweaksJinSBDefaultURL] &&
+        [caches[kRepoTweaksJinSBDefaultURL] isKindOfClass:NSDictionary.class]) return;
+
+    NSString *path = [NSBundle.mainBundle pathForResource:@"default_source" ofType:@"json"];
+    NSData *data = path.length ? [NSData dataWithContentsOfFile:path] : nil;
+    NSDictionary *source = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSString *error = nil;
+    NSDictionary *sanitized = source ? repotweaks_sanitized_repo(source, kRepoTweaksJinSBDefaultURL, &error) : nil;
+    if (![sanitized isKindOfClass:NSDictionary.class]) {
+        log_user("[RepoTweaks] JInSB default source unavailable: %s\n",
+                 (error.length ? error : @"default_source.json is missing").UTF8String);
+        return;
+    }
+
+    caches[kRepoTweaksJinSBDefaultURL] = sanitized;
+    if (![urls containsObject:kRepoTweaksJinSBDefaultURL]) [urls addObject:kRepoTweaksJinSBDefaultURL];
+
+    NSArray *packages = [source[@"packages"] isKindOfClass:NSArray.class] ? source[@"packages"] : @[];
+    for (NSDictionary *package in packages) {
+        if (![package isKindOfClass:NSDictionary.class]) continue;
+        NSString *identifier = repotweaks_string_or_empty(package[@"id"]);
+        if (!identifier.length || !repotweaks_string_or_empty(package[@"script"]).length) continue;
+
+        NSDictionary *tweak = nil;
+        for (NSDictionary *candidate in sanitized[@"tweaks"]) {
+            if ([candidate[@"id"] isEqualToString:identifier]) { tweak = candidate; break; }
+        }
+        if (!tweak) continue;
+
+        NSString *packageError = nil;
+        NSString *script = jinsb_script_from_package(jinsb_package_data(package), tweak, &packageError);
+        if (!script.length) {
+            log_user("[RepoTweaks] JInSB default package %s was rejected: %s\n",
+                     identifier.UTF8String, (packageError ?: @"invalid package").UTF8String);
+            continue;
+        }
+        [d setObject:script forKey:repotweaks_script_defaults_key(kRepoTweaksJinSBDefaultURL, identifier)];
+        [d setObject:tweak[@"scriptURL"] forKey:repotweaks_script_source_key(kRepoTweaksJinSBDefaultURL, identifier)];
+        repotweaks_seed_default_values_for_script(d, kRepoTweaksJinSBDefaultURL, identifier, script);
+    }
+
+    [d setObject:kRepoTweaksJinSBSeedVersion forKey:kRepoTweaksJinSBSeedVersionKey];
+    [d setObject:urls forKey:@"RepoTweaksURLs"];
+    [d setObject:caches forKey:@"RepoTweaksCaches"];
+    [d synchronize];
 }
 
 void repotweaks_seed_default_repos(void) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     NSMutableArray *urls = [[repotweaks_saved_urls(d) mutableCopy] ?: [NSMutableArray array] mutableCopy];
     NSMutableDictionary *caches = [[repotweaks_saved_caches(d) mutableCopy] ?: [NSMutableDictionary dictionary] mutableCopy];
+    repotweaks_seed_jinsb_default_source(d, urls, caches);
     NSString *seedVersion = [d stringForKey:kRepoTweaksDefaultReposSeedVersionKey];
     BOOL firstSeedForVersion = ![seedVersion isEqualToString:kRepoTweaksDefaultReposSeedVersion];
     BOOL changed = NO;
@@ -1060,24 +1233,30 @@ static NSArray<NSString *> *repotweaks_running_jinsb(void) {
 
 void repotweaks_remove_app_tweaks(void) {
     NSDictionary *repos = repotweaks_saved_caches(NSUserDefaults.standardUserDefaults);
+    NSUInteger count = 0;
     for (NSString *url in repos) for (NSDictionary *tweak in repos[url][@"tweaks"])
-        if (repotweaks_string_or_empty(tweak[@"app"]).length) repotweaks_uninstall_tweak(url, tweak[@"id"]);
+        if (repotweaks_string_or_empty(tweak[@"app"]).length) count++;
+    if (count) log_user("[JINSB-APP] retained %lu ordinary-app package(s) for app-engine routing.\n",
+                        (unsigned long)count);
 }
 
 bool repotweaks_apply_in_session(void) {
     repotweaks_remove_app_tweaks();
+    repotweaks_migrate_legacy_group_pending();
     repotweaks_begin_apply_generation();
 
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     NSDictionary *allRepos = repotweaks_saved_caches(d);
-    if (allRepos.count == 0) return false;
+    bool failedAny = false;
+    bool ranSpringBoardTweak = false;
 
     // Whatever was removed since the last time, before the others start.
     for (NSString *identifier in repotweaks_running_jinsb()) {
-        if (![d boolForKey:[@"RepoTweakEnabled_" stringByAppendingString:identifier]]) jinsb_stop_in_session(identifier);
+        if (![d boolForKey:[@"RepoTweakEnabled_" stringByAppendingString:identifier]]) {
+            if (!jinsb_stop_in_session(identifier)) failedAny = true;
+        }
     }
 
-    bool executedAny = false, failedAny = false;
     for (NSString *url in allRepos) {
         if (![url isKindOfClass:NSString.class]) continue;
         NSDictionary *repoData = [allRepos[url] isKindOfClass:NSDictionary.class] ? allRepos[url] : nil;
@@ -1089,32 +1268,62 @@ bool repotweaks_apply_in_session(void) {
             NSString *tweakName = repotweaks_string_or_empty(tweak[@"name"]);
             if (tweakID.length == 0) continue;
             NSString *storageKey = repotweaks_storage_key(url, tweakID);
+            BOOL scopedPending = [d boolForKey:kRepoTweaksPendingApplyScopedKey];
+            BOOL tweakPending = [repotweaks_pending_tweak_set(d) containsObject:storageKey];
+            BOOL appTweak = repotweaks_string_or_empty(tweak[@"app"]).length > 0;
 
             NSString *toggleKey = repotweaks_enabled_defaults_key(url, tweakID);
             if (![d boolForKey:toggleKey]) {
+                NSString *disabledAppBundle = repotweaks_string_or_empty(tweak[@"app"]);
+                if (disabledAppBundle.length) jinsb_app_stop_in_session(storageKey);
                 uint64_t cancelGeneration = repotweaks_current_generation();
                 bool cancelled = repotweaks_perform_sync_timeout(^{
                     if (!repotweaks_generation_is_current(cancelGeneration)) return;
                     repotweaks_cancel_tweak_locked(storageKey);
                 }, 2 * NSEC_PER_SEC);
                 if (!cancelled) {
+                    failedAny = true;
                     log_user("[RepoTweaks] Timed out clearing disabled tweak %s; resetting JS queue.\n",
                              tweakID.UTF8String);
                     repotweaks_abandon_js_queue_after_timeout("disabled tweak cleanup timeout", NO);
+                } else {
+                    repotweaks_clear_tweak_needs_apply(url, tweakID);
                 }
                 continue;
             }
 
+            // A group apply is still the execution trigger, but once scoped
+            // markers exist only the changed packages should be rerun. This
+            // prevents changing DuoBar from re-running FaceSkip and the other
+            // installed JInSB scripts.
+            if (scopedPending && !tweakPending) continue;
+
+            // Ordinary-app packages are registration-only. They are selected
+            // here only after the detail-page Inject action marks this exact
+            // package pending; installation must never launch the target app.
+            if (appTweak && !tweakPending)
+                continue;
+
             NSString *installedCode = [d stringForKey:repotweaks_installed_script_key(url, tweakID)];
             NSString *rawJsCode = installedCode ?: [d stringForKey:repotweaks_script_defaults_key(url, tweakID)];
-            if (rawJsCode.length == 0) continue;
+            if (rawJsCode.length == 0) {
+                failedAny = true;
+                if (appTweak) repotweaks_clear_tweak_needs_apply(url, tweakID);
+                log_user("[RepoTweaks] %s: installed script is missing; refresh the source and retry.\n",
+                         tweakID.UTF8String);
+                continue;
+            }
             if (!installedCode && !repotweaks_cached_script_is_current(url, tweakID)) {
                 // The feed moved on but the new script didn't download: don't
                 // run the old code under the new entry.
                 log_user("[RepoTweaks] %s: cached script is out of date (its download failed); "
                          "skipped until the source refreshes.\n", tweakID.UTF8String);
+                failedAny = true;
+                if (appTweak) repotweaks_clear_tweak_needs_apply(url, tweakID);
                 continue;
             }
+
+            if (!appTweak) ranSpringBoardTweak = true;
 
             NSMutableString *finalScript = [NSMutableString stringWithString:@"// --- REPOTWEAKS PARAMS ---\n"];
             NSString *valuesKey = repotweaks_values_defaults_key(url, tweakID);
@@ -1159,14 +1368,29 @@ bool repotweaks_apply_in_session(void) {
 
             [finalScript appendString:@"// -------------------------\n\n"];
             [finalScript appendString:rawJsCode];
-            bool ok = jinsb_is_script(rawJsCode) ? jinsb_apply_in_session(storageKey, tweakName, rawJsCode, savedValues)
-                                                 : repotweaks_run_isolated_js(storageKey, tweakName, finalScript);
-            executedAny = executedAny || ok;
+            NSString *appBundle = repotweaks_string_or_empty(tweak[@"app"]);
+            bool ok = appBundle.length
+                ? jinsb_app_apply_in_session(storageKey, appBundle, finalScript)
+                : (jinsb_is_script(rawJsCode)
+                    ? jinsb_apply_in_session(storageKey, tweakName, rawJsCode, savedValues)
+                    : repotweaks_run_isolated_js(storageKey, tweakName, finalScript));
             failedAny = failedAny || !ok;
+            // App injection is an explicit, one-shot action. A failed app
+            // bootstrap must return the package to Inject, not leave a stale
+            // disabled "Injection Pending" state after Cyanide is reopened.
+            if (ok || appTweak) repotweaks_clear_tweak_needs_apply(url, tweakID);
         }
     }
-    if (repotweaks_running_jinsb().count) jinsb_log_in_session();
-    return executedAny && !failedAny;
+    // App injection is a one-shot target-app operation. Do not ask every
+    // already-running SpringBoard script to print its state afterward; that
+    // makes unrelated DuoBar/FaceSkip logs look like those tweaks were
+    // re-applied. Keep the status refresh for actual SpringBoard work.
+    if (ranSpringBoardTweak && repotweaks_running_jinsb().count) jinsb_log_in_session();
+    // A scoped run can legitimately have no script to execute: for example,
+    // removing an app tweak that was installed but never injected. That is a
+    // successful no-op, not a failed RepoTweaks refresh. Failures above remain
+    // explicit so missing scripts and cleanup timeouts still stay pending.
+    return !failedAny;
 }
 
 // addIfMissing: YES only for an explicit Add Source. A refresh never puts a
@@ -1260,22 +1484,35 @@ NSString *repotweaks_native_enabled_key(NSString *repoURL, NSString *tweakID) {
 // A tweak a successful refresh no longer lists, or whose source is deleted:
 // stopped and forgotten -- otherwise its running script keeps going (and
 // QuickLoader reloads it) with no package row left to uninstall it.
-void repotweaks_install_tweak(NSString *repoURL, NSString *tweakID, NSString *script) {
+static void repotweaks_store_tweak(NSString *repoURL, NSString *tweakID, NSString *script,
+                                   BOOL scheduleApply) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     [d setObject:script forKey:repotweaks_installed_script_key(repoURL, tweakID)];
     [d setBool:YES forKey:repotweaks_enabled_defaults_key(repoURL, tweakID)];
     [d setBool:YES forKey:kSettingsRepoTweaksEnabled];
-    settings_mark_tweak_needs_apply(kSettingsRepoTweaksEnabled);
+    if (scheduleApply) repotweaks_mark_tweak_needs_apply(repoURL, tweakID);
+}
+
+void repotweaks_install_tweak(NSString *repoURL, NSString *tweakID, NSString *script) {
+    repotweaks_store_tweak(repoURL, tweakID, script, YES);
+}
+
+void repotweaks_install_app_tweak(NSString *repoURL, NSString *tweakID, NSString *script) {
+    repotweaks_store_tweak(repoURL, tweakID, script, NO);
 }
 
 void repotweaks_uninstall_tweak(NSString *repoURL, NSString *tweakID) {
-    if (!repotweaks_tweak_is_installed(repoURL, tweakID)) return;
+    if (!repotweaks_tweak_is_installed(repoURL, tweakID)) {
+        repotweaks_clear_tweak_needs_apply(repoURL, tweakID);
+        return;
+    }
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     // Its timers here end now. What it has in SpringBoard is stopped by the
     // next Apply: there is no session to use here.
     repotweaks_cancel_tweak(repoURL, tweakID);
     [d removeObjectForKey:repotweaks_enabled_defaults_key(repoURL, tweakID)];
     [d removeObjectForKey:repotweaks_installed_script_key(repoURL, tweakID)];
+    repotweaks_clear_tweak_needs_apply(repoURL, tweakID);
     BOOL others = NO;
     NSDictionary *all = d.dictionaryRepresentation;
     for (NSString *key in all) others = others || ([key hasPrefix:@"RepoTweakEnabled_"] && [d boolForKey:key]);
@@ -1884,7 +2121,6 @@ BOOL repotweaks_repo_is_jinsb(NSString *repoURL)
 NSString *repotweaks_unsupported_reason(NSDictionary *tweak)
 {
     if (![tweak isKindOfClass:NSDictionary.class]) return nil;
-    if (repotweaks_string_or_empty(tweak[@"app"]).length) return @"App tweaks are currently not supported";
     NSString *wrongDevice = jinsb_wrong_device_reason(tweak[@"only"]);
     if (wrongDevice) return wrongDevice;
     NSString *current = repotweaks_current_ios_version_string();

@@ -128,14 +128,12 @@ static NSString * const kSearchCellID = @"SearchPkgCell";
 
 - (void)refreshCatalog
 {
-    // Source-imported JavaScript tweaks are browsed and managed from the Sources
-    // tab, so they are left out of this list (and out of its search results, which
-    // are built from the same array). Repo-only status travels with them: update
-    // availability, the UPDATE badge and the "seen" timestamp are the Sources
-    // tab's job now, so this file reads no repotweaks_* state any more.
+    // Ordinary source-imported JavaScript tweaks are browsed and managed from
+    // the Sources tab. JInSB packages are trusted app-bundled packages and are
+    // also part of the Packages catalog, including its Installed section.
     NSMutableArray<Package *> *visible = [NSMutableArray array];
     for (Package *p in [PackageCatalog allPackages]) {
-        if ([p.category isEqualToString:@"JavaScript Tweaks"]) continue;
+        if ([p.category isEqualToString:@"JavaScript Tweaks"] && !p.isJinsb) continue;
         [visible addObject:p];
     }
 
@@ -284,7 +282,7 @@ static NSString * const kSearchCellID = @"SearchPkgCell";
         pill.layer.masksToBounds = YES;
         cell.accessoryView = CYAccessoryWithJinsbPill(pkg.isJinsb, pill);
     } else if (unsupported) {
-        const BOOL disabled = pkg.isAppTweak || [pkg.category isEqualToString:@"In Development"];
+        const BOOL disabled = [pkg.category isEqualToString:@"In Development"];
         UIColor *pillColor = disabled ? UIColor.systemRedColor : UIColor.systemOrangeColor;
         UILabel *pill = [[UILabel alloc] init];
         pill.text = disabled ? @"DISABLED" : @"UNSUPPORTED";

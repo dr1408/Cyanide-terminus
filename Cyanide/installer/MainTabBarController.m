@@ -84,6 +84,15 @@ static NSString * const kSourcesLastRefreshKey = @"RepoTweaksLastRefreshTimestam
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(showQueueIfTweaksWereLost) name:name object:nil];
     }
 
+    // The queue sheet is owned by the root tab controller and can open before
+    // PackagesViewController is ever displayed. Rebuild persisted reapply
+    // state here whenever SpringBoard was replaced. The RepoTweaks portion of
+    // the helper requeues installed SpringBoard JInSB scripts only; ordinary-
+    // app packages remain explicit Inject actions.
+    if (settings_springboard_lost_tweaks()) {
+        settings_requeue_applied_tweaks_for_reapply();
+    }
+
     [self updateSourcesBadge];
     [self refreshSourcesIfNeeded];
     self.sourcesRefreshTimer = [NSTimer scheduledTimerWithTimeInterval:kSourcesRefreshInterval
@@ -591,6 +600,10 @@ static NSString * const kSourcesLastRefreshKey = @"RepoTweaksLastRefreshTimestam
 - (void)showQueueIfTweaksWereLost
 {
     if (!settings_springboard_lost_tweaks()) return;
+    // This notification path is used when Cyanide stayed open through the
+    // respring. Rebuild the per-script JInSB markers before inspecting the
+    // queue; viewDidLoad is not entered again in that case.
+    settings_requeue_applied_tweaks_for_reapply();
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !self.viewIfLoaded.window ||
         self.presentedViewController || settings_run_in_flight() || [PackageQueue sharedQueue].isCommitting) return;
     if ([PackageQueue sharedQueue].pendingCount > 0) [self showQueueReview];

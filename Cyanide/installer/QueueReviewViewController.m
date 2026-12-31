@@ -303,6 +303,10 @@ static BOOL QueuePackageIsHideHomeBar(Package *pkg)
     NSMutableArray<Package *> *out = [NSMutableArray array];
     for (Package *p in catalog) {
         if (!p.isInstalled) continue;
+        // Ordinary-app packages are dormant registrations. They are injected
+        // only by their explicit Inject action and must never appear as an
+        // already-active SpringBoard re-apply item after a reboot.
+        if (p.isAppTweak) continue;
         if ([q intentForPackage:p] != PackageQueueIntentNone) continue;
         [out addObject:p];
     }

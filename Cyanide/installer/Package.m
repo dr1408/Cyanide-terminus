@@ -14,6 +14,7 @@
 @interface Package ()
 @property (nonatomic, readwrite, copy) NSString *symbolName;
 @property (nonatomic, readwrite, copy) NSString *author;
+@property (nonatomic, readwrite, copy, nullable) NSString *appBundleIdentifier;
 @end
 
 @implementation Package
@@ -198,7 +199,7 @@ static BOOL PackageRepoScriptRequiresNativeBridge(NSString *rawScript)
         if (self.repoNativeEnabledKey.length > 0) {
             return self.isInstalled && settings_tweak_needs_apply(self.repoNativeEnabledKey);
         }
-        return self.isInstalled && settings_tweak_needs_apply(kSettingsRepoTweaksEnabled);
+        return self.isInstalled && repotweaks_tweak_needs_apply(self.repoURL, self.repoTweakID);
     }
     if (self.kind != PackageInstallKindToggle || !self.enabledKey) return NO;
     if (self.isInstallDisabled) return NO;
@@ -290,7 +291,13 @@ static BOOL PackageRepoScriptRequiresNativeBridge(NSString *rawScript)
                 return NO;
             }
 
-            repotweaks_install_tweak(self.repoURL, self.repoTweakID, rawScript);
+            if (self.isAppTweak) {
+                // Ordinary-app packages are installed as dormant registrations.
+                // Injection is an explicit action from the package detail page.
+                repotweaks_install_app_tweak(self.repoURL, self.repoTweakID, rawScript);
+            } else {
+                repotweaks_install_tweak(self.repoURL, self.repoTweakID, rawScript);
+            }
             [d setObject:(self.version ?: @"") forKey:versionKey];
             [d synchronize];
             log_user("[INSTALLER] Repo tweak install prepared: %s\n", self.name.UTF8String);

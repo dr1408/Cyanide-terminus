@@ -47,6 +47,9 @@ typedef NS_ENUM(NSInteger, PackageInstallKind) {
 // The icon its source has for it.
 @property (nonatomic, copy, nullable) NSString *repoIconPath;
 @property (nonatomic)                    BOOL isAppTweak;     // made for an app, not for SpringBoard
+// Bundle identifier from a JInSB package's `app` field.  Kept separately from
+// the boolean so the future Apps UI can target the exact installed app.
+@property (nonatomic, readonly, copy, nullable) NSString *appBundleIdentifier;
 // The jinsb tweak that installing this activates: itself, or the script loaded
 // in QuickLoader. nil if it isn't one.
 @property (nonatomic, readonly, copy, nullable) NSString *jinsbTweakName;

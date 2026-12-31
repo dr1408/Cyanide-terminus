@@ -63,6 +63,10 @@ int main(void) { @autoreleasepool {
     assert(!settings_tweak_needs_apply(k));
     settings_mark_tweak_needs_apply(k);             // level changed
     assert(settings_tweak_needs_apply(k));
+    assert(settings_tweak_is_applied(k));            // refresh must not look like activation
+    settings_mark_tweak_applied(k, NO);              // failed refresh keeps the old patch active
+    assert(settings_tweak_is_applied(k));
+    assert(settings_tweak_needs_apply(k));
     settings_mark_tweak_applied(k, YES); settings_clear_all_applied_locked();
     gAlive = 322;                                   // thermalmonitord restarted
     assert(settings_tweak_needs_apply(k));

@@ -1768,6 +1768,10 @@ static NSSet<NSString *> *settings_springboard_oneshot_keys(void)
             kSettingsSBCHideLabels,
             kSettingsLayoutExtrasEnabled,
             kSettingsSBToolsWithTweaks,
+            // App Switcher Grid is a durable SpringBoard method swap.  It is
+            // cleaned up like the other one-shot patches above, so its
+            // applied marker must survive a Cyanide relaunch too.
+            kSettingsAppSwitcherGridEnabled,
             kSettingsFloatingDockEnabled,
             kSettingsLockedPreviewsEnabled,
             kSettingsSwitcherAutoCloseEnabled,
@@ -1986,6 +1990,25 @@ void settings_forget_lost_tweaks(void)
 static void settings_mark_tweak_applied(NSString *key, BOOL applied)
 {
     if (!key) return;
+
+    // A refresh can fail after a tweak was already active.  In that case the
+    // old patch may still be live in SpringBoard, so dropping the applied
+    // marker would falsely turn an active tweak into a fresh activation.  A
+    // pending refresh is represented by settings_reapply_requested_set(); it
+    // is cleared only after a successful apply.  An explicitly disabled key
+    // is still cleared normally.
+    if (!applied && [NSUserDefaults.standardUserDefaults boolForKey:key] &&
+        settings_tweak_is_applied(key)) {
+        NSMutableSet *requested = settings_reapply_requested_set();
+        @synchronized (requested) {
+            if ([requested containsObject:key]) {
+                printf("[SETTINGS] %s refresh failed; keeping active marker and leaving refresh pending\n",
+                       key.UTF8String);
+                return;
+            }
+        }
+    }
+
     // Powercuff's place is thermalmonitord.
     if (applied && g_springboard_rc_ready && ![key isEqualToString:kSettingsPowercuffEnabled] && remote_call_current_pid() > 0)
         settings_note_tweaked_springboard(remote_call_current_pid());
@@ -2023,6 +2046,20 @@ BOOL settings_tweak_needs_apply(NSString *key)
 
 void settings_mark_tweak_needs_apply(NSString *key)
 {
+    if (!key) return;
+
+    // Changing settings for an active tweak is a refresh request, not an
+    // uninstall/reinstall.  Keep the active marker so the package remains
+    // Installed/Active and so a later disable still knows what to undo.
+    if ([NSUserDefaults.standardUserDefaults boolForKey:key] &&
+        settings_tweak_is_applied(key)) {
+        NSMutableSet *requested = settings_reapply_requested_set();
+        @synchronized (requested) { [requested addObject:key]; }
+        return;
+    }
+
+    // A new install (or a disabled key) has no live patch to preserve.  The
+    // normal unapplied state makes it pending through !settings_tweak_is_applied.
     settings_mark_tweak_applied(key, NO);
 }
 
@@ -2077,6 +2114,18 @@ void settings_requeue_applied_tweaks_for_reapply(void)
     NSArray<NSString *> *keys = settings_applied_enabled_keys();
     NSMutableSet *requested = settings_reapply_requested_set();
     @synchronized (requested) { [requested addObjectsFromArray:keys]; }
+    // RepoTweaks has one group-level applied marker, but its scripts are
+    // tracked with per-package markers. Rebuild those markers after a fresh
+    // Cyanide launch so installed SpringBoard JInSB scripts reappear in the
+    // re-apply queue. The helper deliberately excludes ordinary-app packages;
+    // those remain installed and require an explicit Inject action.
+    // A reboot intentionally drops RepoTweaksEnabled's applied marker because
+    // its old SpringBoard pid is gone. The enabled switch and installed
+    // scripts remain, so do not require the dropped group marker to be in
+    // `keys` before rebuilding the per-script JInSB queue.
+    if ([NSUserDefaults.standardUserDefaults boolForKey:kSettingsRepoTweaksEnabled]) {
+        repotweaks_mark_all_tweaks_needs_apply();
+    }
     settings_notify_package_queue_changed_async();
     log_user("[SETTINGS] Re-queued %lu applied tweak(s) — apply again without a respring.\n",
              (unsigned long)keys.count);
@@ -10406,7 +10455,7 @@ static void settings_repo_sources_enabled_changed(BOOL enabled)
         }
     } else {
         // Re-enabled: the installed scripts run again on next Apply.
-        if ([d boolForKey:kSettingsRepoTweaksEnabled]) settings_mark_tweak_needs_apply(kSettingsRepoTweaksEnabled);
+        if ([d boolForKey:kSettingsRepoTweaksEnabled]) repotweaks_mark_all_tweaks_needs_apply();
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:RepoSourcesEnabledDidChangeNotification object:nil];

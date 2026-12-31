@@ -7,6 +7,7 @@
 #import "../Localization/CyanideLanguage.h"
 #import "CYNotice.h"
 #import "CYIconBadge.h"
+#import "InstallProgressViewController.h"
 #import "PackageQueue.h"
 #import "../LogTextView.h"
 #import "../SettingsViewController.h"
@@ -160,6 +161,7 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
         BOOL hasUpdate = [self repoTweakHasUpdate];
         if (intent == PackageQueueIntentInstall) return hasUpdate ? @"Update Pending" : @"Install Pending";
         if (intent == PackageQueueIntentUninstall) return @"Removal Pending";
+        if (self.package.isAppTweak && self.package.isQueuedForApply) return @"Injection Pending";
         if (hasUpdate) return @"Update Available";
         if (self.package.isInstalled) return @"Installed";
         return @"Available";
@@ -237,6 +239,10 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
             [sections addObject:@(PackageDetailSectionKnownIssues)];
         }
         if (package.settingsSection != NSIntegerMax && !package.isInstallDisabled) {
+            [sections addObject:@(PackageDetailSectionAction)];
+        }
+        if (package.isAppTweak && package.isInstalled &&
+            ![sections containsObject:@(PackageDetailSectionAction)]) {
             [sections addObject:@(PackageDetailSectionAction)];
         }
         _settingsSummary = [SettingsViewController settingsSummaryForSection:package.settingsSection];
@@ -412,7 +418,15 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
         UIView *jinsb = [self badgeWithText:@"JINSB"
                                  background:[UIColor.systemYellowColor colorWithAlphaComponent:0.22]
                                   textColor:CYJinsbTextColor()];
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:badge ? @[ jinsb, badge ] : @[ jinsb ]];
+        NSMutableArray<UIView *> *badges = [NSMutableArray arrayWithObject:jinsb];
+        if (self.package.isAppTweak) {
+            UIView *app = [self badgeWithText:@"APP"
+                                   background:[UIColor.systemBlueColor colorWithAlphaComponent:0.18]
+                                    textColor:UIColor.systemBlueColor];
+            [badges addObject:app];
+        }
+        if (badge) [badges addObject:badge];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:badges];
         row.spacing = 6.0;
         badge = row;
     }
@@ -520,6 +534,13 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
         title = @"Update";
         tint = self.view.tintColor;
         style = UIBarButtonItemStyleDone;
+    } else if (installed && self.package.isAppTweak && self.package.isQueuedForApply) {
+        title = @"Injection Pending";
+        tint = UIColor.secondaryLabelColor;
+    } else if (installed && self.package.isAppTweak) {
+        title = @"Inject";
+        tint = self.view.tintColor;
+        style = UIBarButtonItemStyleDone;
     } else if (installed && [self isRepoTweakPackage]) {
         title = @"Remove";
         tint = UIColor.systemRedColor;
@@ -556,6 +577,8 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
     }
     if (tint) item.tintColor = tint;
     item.enabled = !self.package.isInstallDisabled || installed || intent != PackageQueueIntentNone;
+    self.navigationItem.rightBarButtonItems = nil;
+    self.navigationItem.rightBarButtonItem = nil;
     if ([self canApplyAgain]) {
         UIBarButtonItem *again = [[UIBarButtonItem alloc] initWithTitle:@"Apply Again"
                                                                   style:UIBarButtonItemStylePlain
@@ -654,6 +677,12 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
         [self navigateToSettingsSection];
         return;
     }
+    if (self.package.isInstalled && self.package.isAppTweak) {
+        if (self.package.isQueuedForApply) return;
+        log_user("[INSTALLER] Requested app injection: %s\n", self.package.name.UTF8String);
+        [self startAppInjectionWithActivity];
+        return;
+    }
     if (NO && !self.package.isInstalled && [self hasSettingsBundle]) {
         [self promptConfigureBeforeInstall];
         return;
@@ -683,6 +712,26 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
                  self.package.name.UTF8String);
     }
     [[PackageQueue sharedQueue] toggleForPackage:self.package];
+}
+
+- (void)startAppInjectionWithActivity
+{
+    InstallProgressViewController *progress = [[InstallProgressViewController alloc] init];
+    UINavigationController *nav = [[CYNavigationController alloc]
+        initWithRootViewController:progress];
+    nav.modalPresentationStyle = UIModalPresentationAutomatic;
+    [self presentViewController:nav animated:YES completion:^{
+        repotweaks_mark_tweak_needs_apply(self.package.repoURL, self.package.repoTweakID);
+        settings_run_pending_actions();
+    }];
+}
+
+- (void)didTapRemoveAppTweak
+{
+    if (!self.package.isInstalled || !self.package.isAppTweak) return;
+    if ([self presentQueueConflictIfNeededForIntent:PackageQueueIntentUninstall]) return;
+    log_user("[INSTALLER] Pending app tweak removal: %s\n", self.package.name.UTF8String);
+    [[PackageQueue sharedQueue] queueIntent:PackageQueueIntentUninstall forPackage:self.package];
 }
 
 - (void)promptSelectThemeBeforeInstall
@@ -759,7 +808,7 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
                 [self.package syncRepoTweakOptionsToNativeSettings];
                 settings_mark_tweak_needs_apply(self.package.repoNativeEnabledKey);
             } else {
-                settings_mark_tweak_needs_apply(kSettingsRepoTweaksEnabled);
+                repotweaks_mark_tweak_needs_apply(self.package.repoURL, self.package.repoTweakID);
             }
             [[NSNotificationCenter defaultCenter] postNotificationName:PackageQueueDidChangeNotification
                                                                 object:nil];
@@ -906,7 +955,8 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
 {
     switch ([self sectionAtIndex:section]) {
         case PackageDetailSectionKnownIssues:  return @"Known Issues";
-        case PackageDetailSectionAction:       return @"Configure";
+        case PackageDetailSectionAction:
+            return self.package.isAppTweak ? @"Actions" : @"Configure";
         case PackageDetailSectionSettings:     return @"Current Settings";
         case PackageDetailSectionRepoOptions:  return @"Options";
         default: return nil;
@@ -1116,6 +1166,17 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
                 cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                               reuseIdentifier:@"ActionCell"];
             }
+            if (self.package.isAppTweak) {
+                cell.textLabel.text = [NSString stringWithFormat:@"Remove %@", self.package.name ?: @""];
+                cell.textLabel.textColor = UIColor.systemRedColor;
+                cell.textLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+                cell.detailTextLabel.text = @"Remove this installed app tweak";
+                cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+                cell.imageView.image = [UIImage systemImageNamed:@"trash"];
+                cell.imageView.tintColor = UIColor.systemRedColor;
+                cell.accessoryType = UITableViewCellAccessoryNone;
+                return cell;
+            }
             cell.textLabel.text = [self isDirectToolPackage]
                 ? [NSString stringWithFormat:CyanideLocalized(@"Open %@"), CyanideLocalized(self.package.name)]
                 : [NSString stringWithFormat:CyanideLocalized(@"Customize %@"), CyanideLocalized(self.package.name)];
@@ -1140,6 +1201,10 @@ typedef NS_ENUM(NSInteger, PackageDetailSection) {
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if ([self sectionAtIndex:indexPath.section] != PackageDetailSectionAction) return;
+    if (self.package.isAppTweak) {
+        [self didTapRemoveAppTweak];
+        return;
+    }
     if (![self hasSettingsBundle]) return;
     [self navigateToSettingsSection];
 }

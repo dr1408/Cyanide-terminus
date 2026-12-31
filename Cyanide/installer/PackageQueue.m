@@ -88,6 +88,11 @@ static BOOL PackageShouldAutoQueueForApply(Package *package)
 {
     // For a repo tweak this is the installed copy, as after a respring. Its
     // updates stay user-driven: a refresh only shows update badges.
+    // Ordinary-app injection is a separate action from installing or removing
+    // the package. Do not expose its per-tweak injection marker as a generic
+    // install intent in the queue UI.
+    if (package.kind == PackageInstallKindRepoTweak && package.isAppTweak)
+        return NO;
     if (package.kind == PackageInstallKindToggle &&
         PackageEnabledKeyIsRepoDriven(package.enabledKey)) {
         return NO;
@@ -386,7 +391,9 @@ static BOOL PackageShouldAutoQueueForApply(Package *package)
             needsRunActions = YES;
             allApplied = [pkg applyCommittedState:YES] && allApplied;
         } else if (pkg.kind == PackageInstallKindRepoTweak) {
-            needsRunActions = YES;
+            // Ordinary-app packages are only registered during installation;
+            // their separate Inject action schedules the app-engine run.
+            if (!pkg.isAppTweak) needsRunActions = YES;
             // Only waiting to run again: installing it would take an update.
             if ([self packageInArray:self.installs matching:pkg]) [heavyInstalls addObject:pkg];
         } else {

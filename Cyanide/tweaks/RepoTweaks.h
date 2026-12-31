@@ -54,8 +54,18 @@ void repotweaks_forget_tweak(NSString *repoURL, NSString *tweakId);
 // Tweaks that are scripts, any number of them. An installed one runs the copy
 // it was installed or last updated with, not what the source has by now.
 void repotweaks_install_tweak(NSString *repoURL, NSString *tweakId, NSString *script);
+// Stores an ordinary-app tweak without scheduling injection. The package is
+// installed and becomes injectable from its detail page's explicit action.
+void repotweaks_install_app_tweak(NSString *repoURL, NSString *tweakId, NSString *script);
 void repotweaks_uninstall_tweak(NSString *repoURL, NSString *tweakId);
 BOOL repotweaks_tweak_is_installed(NSString *repoURL, NSString *tweakId);
+// Pending state is per installed script. The shared RepoTweaksEnabled switch
+// still schedules one apply run, but must not make every ordinary package look
+// pending when only one package changed.
+void repotweaks_mark_tweak_needs_apply(NSString *repoURL, NSString *tweakId);
+void repotweaks_clear_tweak_needs_apply(NSString *repoURL, NSString *tweakId);
+BOOL repotweaks_tweak_needs_apply(NSString *repoURL, NSString *tweakId);
+void repotweaks_mark_all_tweaks_needs_apply(void);
 // The source has other code than the installed copy, whatever its version says.
 BOOL repotweaks_tweak_has_changed_script(NSString *repoURL, NSString *tweakId);
 // Once: QuickLoader had the one installed tweak before.
