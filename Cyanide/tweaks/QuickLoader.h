@@ -17,4 +17,6 @@ bool quickloader_stop_in_session(void);
 bool quickloader_has_active_timers(void);
 void quickloader_request_stop(void);
 
+bool quickloader_is_driven_by_repo_tweak(void);
+
 #endif /* QuickLoader_h */

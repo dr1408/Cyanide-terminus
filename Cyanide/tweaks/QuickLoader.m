@@ -85,6 +85,7 @@ static NSString *quickloader_js_number_literal(NSString *value) {
 
 static bool quickloader_stop_timers(void);
 static NSString * const kQuickLoaderJinsbID = @"local";
+static NSString * const kQuickLoaderSourceRepoURLKey = @"QuickLoaderSourceRepoURL";
 
 // ==========================================
 // Global variables for js daemon and kill switch
@@ -214,6 +215,12 @@ static dispatch_source_t quickloader_remove_timer(NSMutableDictionary *timers,
     if (timerSource) [timers removeObjectForKey:timerID];
     pthread_mutex_unlock(&g_quickloader_queue_lock);
     return (dispatch_source_t)timerSource;
+}
+
+bool quickloader_is_driven_by_repo_tweak(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSString *repoURL = [defaults stringForKey:kQuickLoaderSourceRepoURLKey];
+    return [repoURL isKindOfClass:NSString.class] && repoURL.length > 0;
 }
 
 static void quickloader_abandon_js_queue_after_timeout(const char *reason, BOOL shuttingDown) {
